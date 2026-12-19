@@ -41,8 +41,11 @@ async function findUserByName(username) {
 }
 
 // يجيب بيانات الحساب مع الوصف (البايو) | get account info incl. bio
+// الـ ?t= لتجاوز الكاش | cache-buster
 async function getUser(id) {
-  const res = await rfetch(`${BASE}/v1/users/${id}`);
+  const res = await rfetch(`${BASE}/v1/users/${id}?t=${Date.now()}`, {
+    headers: { 'Cache-Control': 'no-cache' },
+  });
   if (res.status === 404 || res.status === 400) return null;
   if (!res.ok) throw new Error(`Roblox users API ${res.status}`);
   const u = await res.json();
