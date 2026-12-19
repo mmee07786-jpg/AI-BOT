@@ -1,30 +1,36 @@
 import { config } from './config.js';
 import { SYSTEM_PROMPT } from './prompt.js';
 
-const PLAN_DECLARATION = {
-  name: 'submit_plan',
-  description: 'Submit the reply to the admin and the ordered list of actions to execute on the Discord server.',
-  parameters: {
-    type: 'OBJECT',
-    properties: {
-      summary: {
-        type: 'STRING',
-        description: 'Short reply to the admin in their language.',
-      },
-      actions: {
-        type: 'ARRAY',
-        items: {
-          type: 'OBJECT',
-          properties: {
-            type: { type: 'STRING' },
-          },
-          required: ['type'],
-        },
-      },
-    },
-    required: ['summary', 'actions'],
-  },
-};
+const OUTPUT_RULES = `
+
+## OUTPUT FORMAT (this overrides every earlier instruction about calling a tool)
+No tools exist. Reply with exactly ONE JSON object and nothing else (no markdown, no code fences):
+{"summary": "<short reply to the admin>", "actions": [ { "type": "<action type>", ...all the fields that action needs } ]}
+- Every action MUST carry all of its fields (name, role, channel, category, overwrites...). An action with only "type" is useless.
+- "type" is ALWAYS the action type (role_create, channel_create, ...). For channel_create the kind of channel goes in "channel_type" ("text"|"voice"|"announcement"|"forum"|"stage"), never in "type".
+- If there is nothing to execute, return "actions": [].`;
+
+function parsePlan(candidate) {
+  const raw = (candidate?.content?.parts ?? [])
+    .filter((p) => typeof p.text === 'string' && !p.thought)
+    .map((p) => p.text)
+    .join('')
+    .trim();
+  if (!raw) return null;
+  const clean = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  try {
+    return JSON.parse(clean);
+  } catch {
+    const a = clean.indexOf('{');
+    const b = clean.lastIndexOf('}');
+    if (a === -1 || b <= a) return null;
+    try {
+      return JSON.parse(clean.slice(a, b + 1));
+    } catch {
+      return null;
+    }
+  }
+}
 
 // موديل فشل مؤقتاً/دائماً يُؤجَّل ويُجرَّب غيره (الاسم -> وقت العودة)
 const cooldown = new Map();
@@ -98,18 +104,13 @@ export async function planActions({ snapshot, history, text, attachmentTexts, im
 
   const body = {
     systemInstruction: {
-      parts: [{ text: SYSTEM_PROMPT }],
+      parts: [{ text: SYSTEM_PROMPT + OUTPUT_RULES }],
     },
     contents,
-    tools: [{ functionDeclarations: [PLAN_DECLARATION] }],
-    toolConfig: {
-      functionCallingConfig: {
-        mode: 'ANY',
-        allowedFunctionNames: ['submit_plan'],
-      },
-    },
     generationConfig: {
       temperature: 0.2,
+      responseMimeType: 'application/json',
+      maxOutputTokens: 32768,
     },
   };
 
@@ -125,14 +126,13 @@ export async function planActions({ snapshot, history, text, attachmentTexts, im
         throw err;
       }
 
-      const callPart = candidate?.content?.parts?.find((p) => p.functionCall);
-      if (!callPart) {
+      const input = parsePlan(candidate);
+      if (!input) {
         const err = new Error('no plan returned');
         err.noPlan = true;
         throw err;
       }
 
-      const input = callPart.functionCall.args || {};
       return {
         model,
         summary: String(input.summary || ''),
