@@ -326,6 +326,10 @@ async function onCheck(i) {
 
   let user;
   try { user = await roblox.getUser(p.robloxId); } catch (err) { console.error('Roblox fetch failed:', err.message); return warn('verify.robloxDown'); }
+
+  // 🔍 لوق للتشخيص (تقدر تحذفه بعد ما تنحل المشكلة) | debug log (remove once fixed)
+  console.log('[verify] expected:', JSON.stringify(p.code), '| bio:', JSON.stringify(user?.description), '| name:', user?.name);
+
   if (!user || !roblox.bioHasCode(user.description, p.code)) return warn('verify.codeMissing');
 
   // ✅ نجح التحقق | verified
