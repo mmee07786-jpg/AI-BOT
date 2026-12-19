@@ -52,29 +52,20 @@ async function getUser(id) {
   return { id: u.id, name: u.name, displayName: u.displayName, description: u.description || '' };
 }
 
-const WORDS = [
-  'apple', 'river', 'tiger', 'moon', 'cloud', 'stone', 'flame', 'ocean', 'eagle', 'storm',
-  'forest', 'silver', 'golden', 'shadow', 'thunder', 'crystal', 'falcon', 'meadow', 'rocket', 'planet',
-  'island', 'dragon', 'castle', 'garden', 'harbor', 'jungle', 'lantern', 'mountain', 'orange', 'pepper',
-  'rabbit', 'sunset', 'turtle', 'violet', 'winter', 'yellow', 'zebra', 'anchor', 'bridge', 'candle',
-  'desert', 'ember', 'feather', 'glacier', 'hammer', 'iron', 'jasmine', 'kettle', 'lemon', 'marble',
-  'noodle', 'olive', 'pillow', 'quartz', 'ribbon', 'spiral', 'tunnel', 'umbrella', 'velvet', 'walnut',
-];
+// طول الكود (حرفين). زيده إذا تريد أمان أكثر | code length (2 chars) - raise for more safety
+const CODE_LEN = 2;
+const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ'; // بدون I و O و L حتى ما تتلخبط | no confusable letters
 
-// كود من 5 كلمات (الكلمات العادية ما يفلترها روبلوكس) | 5-word code (plain words are not filtered by Roblox)
-function generateCode() {
-  const picked = [];
-  while (picked.length < 5) {
-    const w = WORDS[crypto.randomInt(WORDS.length)];
-    if (!picked.includes(w)) picked.push(w);
-  }
-  return picked.join(' ');
+function generateCode(len = CODE_LEN) {
+  let out = '';
+  for (let k = 0; k < len; k++) out += CODE_CHARS[crypto.randomInt(CODE_CHARS.length)];
+  return out;
 }
 
 const normalize = (s) => String(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
-// هل الكود موجود في البايو؟ (نفس الكود، بغض النظر عن الحروف الكبيرة والفواصل)
-// is the exact code in the bio? (case/separator-insensitive)
+// هل الكود موجود في البايو ككلمة منفصلة؟ (بغض النظر عن الحروف الكبيرة والفواصل)
+// is the code in the bio as a standalone word? (case/separator-insensitive)
 function bioHasCode(bio, code) {
   return ` ${normalize(bio)} `.includes(` ${normalize(code)} `);
 }
