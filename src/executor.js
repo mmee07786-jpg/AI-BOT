@@ -256,7 +256,8 @@ const handlers = {
   },
 
   async channel_create(ctx, a) {
-    const wanted = TYPE_MAP[norm(a.type)] ?? CT.GuildText;
+    const kind = a.channel_type ?? a.kind;
+    const wanted = TYPE_MAP[norm(kind)] ?? CT.GuildText;
     const parent = a.category ? findChannel(ctx, a.category, 'category') : null;
     if (a.category && !parent) throw new Error(`الكاتيجوري غير موجودة: ${a.category}`);
     const overwrites = buildOverwrites(ctx, a.overwrites);
@@ -268,7 +269,7 @@ const handlers = {
       const fb = FALLBACK[wanted];
       if (!fb) throw e;
       ch = await ctx.guild.channels.create(channelOptions(a, fb, parent, overwrites));
-      ctx.warnings.push(`${a.name}: النوع ${a.type} غير متاح (يحتاج Community) فتم إنشاؤه كروم عادي`);
+      ctx.warnings.push(`${a.name}: النوع ${kind} غير متاح (يحتاج Community) فتم إنشاؤه كروم عادي`);
     }
     if (parent && !overwrites) await ch.lockPermissions().catch(() => {});
     register(ctx, ch, a.name);
@@ -490,7 +491,7 @@ const DESC = {
   role_delete: (a) => `🗑️ حذف رتبة ${R(a.role)}`,
   delete_all_roles: () => '🗑️ حذف **كل** الرتب (ما عدا المحمية)',
   category_create: (a) => `📁 إنشاء كاتيجوري ${R(a.name)}`,
-  channel_create: (a) => `${a.type === 'voice' ? '🔊' : '💬'} إنشاء روم ${R(a.name)}${a.category ? ` داخل ${a.category}` : ''}`,
+  channel_create: (a) => `${a.channel_type === 'voice' ? '🔊' : '💬'} إنشاء روم ${R(a.name)}${a.category ? ` داخل ${a.category}` : ''}`,
   channel_edit: (a) => `✏️ تعديل روم ${R(a.channel)}`,
   channel_delete: (a) => `🗑️ حذف ${R(a.channel)}`,
   delete_all_channels: () => '🗑️ حذف **كل** الرومات والكاتيجوريات',
