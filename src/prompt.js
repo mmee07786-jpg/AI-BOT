@@ -38,7 +38,7 @@ role_edit: role, name?, color?, permissions? (replace all), add_permissions?, re
 role_delete: role
 delete_all_roles: except? [role names]
 category_create: name, overwrites?
-channel_create: name, type ("text"|"voice"|"announcement"|"forum"|"stage"), category?, topic?, slowmode? (seconds), nsfw?, user_limit? (voice), overwrites?
+channel_create: name, channel_type ("text"|"voice"|"announcement"|"forum"|"stage"), category?, topic?, slowmode? (seconds), nsfw?, user_limit? (voice), overwrites?
 channel_edit: channel, name?, topic?, category? (null to detach), slowmode?, nsfw?, user_limit?, position?, overwrites? (replaces all), sync_with_category?
 channel_delete: channel (channel or category; deleting a category does not delete its channels)
 delete_all_channels: except? [names]  (the channel where the admin is chatting with the bot is always kept; tell the admin to delete it manually)
