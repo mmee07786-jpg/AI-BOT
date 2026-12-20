@@ -259,6 +259,8 @@ async function handleComponentInner(i) {
   const [, action, ...rest] = i.customId.split(':');
   switch (action) {
     case 'start': return onStart(i);
+    case 'paste': return onPaste(i);
+    case 'pastesubmit': return onPasteSubmit(i);
     case 'help': return onHelp(i);
     case 'setup': return onSetupSubmit(i, rest);
     case 'edit': return onEditSubmit(i);
@@ -286,23 +288,55 @@ async function onStart(i) {
   if (!oauth.isConfigured()) {
     return i.reply({
       flags: EPHEMERAL,
-      content: '⚠️ التوثيق غير مكتمل الإعداد (ROBLOX_CLIENT_ID / ROBLOX_CLIENT_SECRET / PUBLIC_URL). بلّغ الإدارة.\n⚠️ Verification is not fully set up. Tell the staff.',
+      content: '⚠️ التوثيق غير مكتمل الإعداد (ROBLOX_CLIENT_ID / ROBLOX_CLIENT_SECRET). بلّغ الإدارة.\n⚠️ Verification is not fully set up. Tell the staff.',
     });
   }
 
   const url = oauth.createLoginUrl({ guildId: i.guildId, userId: i.user.id, interaction: i });
-  const embed = new EmbedBuilder().setColor(BLURPLE).setTitle(tr(lang, 's.stepsTitle')).setDescription(
-    '**1.** اضغط الزر تحت وسجّل دخول بروبلوكس ووافق.\n'
-    + '**2.** ارجع للديسكورد، ويتوثق حسابك تلقائياً.\n\n'
-    + '**1.** Press the button below, sign in to Roblox and approve.\n'
-    + '**2.** Come back to Discord — you will be verified automatically.\n\n'
-    + '⏳ 10 min',
+  const manual = oauth.isManual();
+  const embed = new EmbedBuilder().setColor(BLURPLE).setTitle(tr(lang, 's.stepsTitle')).setDescription(manual
+    ? '**1.** اضغط «تسجيل الدخول بروبلوكس» ووافق.\n'
+      + '**2.** بعدها تطلع صفحة ما تفتح (خطأ) — هذا طبيعي! انسخ **رابط الصفحة كامل** من شريط العنوان (فيه `code=`).\n'
+      + '**3.** ارجع هنا، اضغط «📋 لصقت الرابط» والصقه.\n'
+      + '⚠️ عندك **دقيقة وحدة** بس بعد الموافقة.\n\n'
+      + '**1.** Press "Sign in with Roblox" and approve.\n'
+      + '**2.** An error page will open — that is normal! Copy the **full page link** from the address bar (it has `code=`).\n'
+      + '**3.** Come back, press "📋 I copied the link" and paste it.\n'
+      + '⚠️ You only have **1 minute** after approving.'
+    : '**1.** اضغط الزر تحت وسجّل دخول بروبلوكس ووافق.\n'
+      + '**2.** ارجع للديسكورد، ويتوثق حسابك تلقائياً.\n\n'
+      + '**1.** Press the button below, sign in to Roblox and approve.\n'
+      + '**2.** Come back to Discord — you will be verified automatically.\n\n'
+      + '⏳ 10 min',
   );
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setLabel('Sign in with Roblox | تسجيل الدخول بروبلوكس').setStyle(ButtonStyle.Link).setURL(url),
-    new ButtonBuilder().setCustomId('verify:help').setLabel(tr(lang, 's.helpBtn')).setStyle(ButtonStyle.Secondary),
   );
+  if (manual) row.addComponents(new ButtonBuilder().setCustomId('verify:paste').setLabel('📋 لصقت الرابط | I copied the link').setStyle(ButtonStyle.Primary));
+  row.addComponents(new ButtonBuilder().setCustomId('verify:help').setLabel(tr(lang, 's.helpBtn')).setStyle(ButtonStyle.Secondary));
   return i.reply({ flags: EPHEMERAL, embeds: [embed], components: [row] });
+}
+
+// الوضع اليدوي: نافذة لصق الرابط | manual mode: paste-the-link modal
+async function onPaste(i) {
+  const input = new TextInputBuilder()
+    .setCustomId('link').setLabel('الصق الرابط كامل | Paste the full link').setStyle(TextInputStyle.Paragraph)
+    .setRequired(true).setMinLength(10).setMaxLength(2000).setPlaceholder('http://localhost/oauth/callback?code=...');
+  const modal = new ModalBuilder().setCustomId('verify:pastesubmit').setTitle('Roblox')
+    .addComponents(new ActionRowBuilder().addComponents(input));
+  return i.showModal(modal);
+}
+
+async function onPasteSubmit(i) {
+  await i.deferReply({ flags: EPHEMERAL });
+  try {
+    const text = await oauth.completeManual(i.guildId, i.user.id, i.fields.getTextInputValue('link'));
+    return i.editReply({ content: `✅ ${text}` });
+  } catch (err) {
+    if (err instanceof oauth.OAuthError) return i.editReply({ content: `❌ ${err.message}` });
+    console.error('[verify] paste error:', err);
+    return i.editReply({ content: '❌ صار خطأ، جرّب مرة ثانية.\n❌ Something went wrong, try again.' });
+  }
 }
 
 // يُستدعى لمن العضو يخلص تسجيل الدخول بروبلوكس | called when the member finishes Roblox sign-in
