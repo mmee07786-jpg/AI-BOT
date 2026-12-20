@@ -5,24 +5,11 @@ const {
 } = require('discord.js');
 const db = require('../db');
 const { tr, getLang } = require('../i18n');
-const roblox = require('../roblox');
+const oauth = require('../oauth');
 const { UserError, parseColor, colorToHex, isHttpUrl, truncate } = require('../utils');
 
 const EPHEMERAL = MessageFlags.Ephemeral;
 const BLURPLE = 0x5865f2;
-
-// التوثيقات الجارية والتبريد | pending verifications and cooldowns (memory only)
-const pending = new Map(); // `${guildId}:${userId}` -> { robloxId, username, displayName, code, expiresAt }
-const lastCheck = new Map();
-const checking = new Set(); // يمنع تشغيل فحصين بنفس الوقت لنفس العضو | one running check per member
-const CHECK_ATTEMPTS = 12;  // عدد المحاولات | attempts
-const CHECK_INTERVAL = 4000; // كل كم ميلي ثانية | ms between attempts (~48s total)
-const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
-setInterval(() => {
-  const now = Date.now();
-  for (const [k, v] of pending) if (v.expiresAt < now) pending.delete(k);
-  for (const [k, t] of lastCheck) if (now - t > 60_000) lastCheck.delete(k);
-}, 60_000).unref();
 
 const channelTypes = [ChannelType.GuildText, ChannelType.GuildAnnouncement];
 
@@ -252,12 +239,19 @@ async function handleComponent(i) {
   const [, action, ...rest] = i.customId.split(':');
   switch (action) {
     case 'start': return onStart(i);
-    case 'name': return onNameSubmit(i);
-    case 'check': return onCheck(i);
     case 'help': return onHelp(i);
     case 'setup': return onSetupSubmit(i, rest);
     case 'edit': return onEditSubmit(i);
+    case 'name':
+    case 'check': return onOldButton(i); // أزرار قديمة | buttons from the old bio system
   }
+}
+
+function onOldButton(i) {
+  return i.reply({
+    flags: EPHEMERAL,
+    content: 'تغيّر نظام التوثيق. اضغط زر التوثيق من اللوحة من جديد.\nThe verification system changed. Press the Verify button on the panel again.',
+  });
 }
 
 async function onStart(i) {
@@ -269,164 +263,94 @@ async function onStart(i) {
   if (link && i.member.roles.cache.has(v.verifiedRole)) {
     throw new UserError('verify.alreadyVerified', { display: link.displayName, username: link.username });
   }
-  const input = new TextInputBuilder()
-    .setCustomId('username').setLabel(truncate(tr(lang, 's.fUsername'), 45)).setStyle(TextInputStyle.Short)
-    .setRequired(true).setMinLength(3).setMaxLength(20).setPlaceholder('Roblox_Username');
-  const modal = new ModalBuilder().setCustomId('verify:name').setTitle(truncate(tr(lang, 's.usernameModalTitle'), 45))
-    .addComponents(new ActionRowBuilder().addComponents(input));
-  return i.showModal(modal);
-}
-
-async function onNameSubmit(i) {
-  await i.deferReply({ flags: EPHEMERAL });
-  const g = db.getGuild(i.guildId);
-  const lang = g.language;
-  const v = g.verify;
-  if (!v.verifiedRole) throw new UserError('verify.notConfigured');
-
-  const name = i.fields.getTextInputValue('username').trim().replace(/^@/, '');
-  if (!/^[A-Za-z0-9_]{3,20}$/.test(name)) throw new UserError('verify.invalidName');
-
-  let user;
-  try { user = await roblox.findUserByName(name); } catch (err) { console.error('Roblox lookup failed:', err.message); throw new UserError('verify.robloxDown'); }
-  if (!user) throw new UserError('verify.notFound', { name });
-
-  if (!v.allowDuplicate) {
-    const taken = Object.entries(db.getLinks(i.guildId)).some(([discordId, l]) => l.robloxId === user.id && discordId !== i.user.id);
-    if (taken) throw new UserError('verify.taken');
+  if (!oauth.isConfigured()) {
+    return i.reply({
+      flags: EPHEMERAL,
+      content: '⚠️ التوثيق غير مكتمل الإعداد (ROBLOX_CLIENT_ID / ROBLOX_CLIENT_SECRET / PUBLIC_URL). بلّغ الإدارة.\n⚠️ Verification is not fully set up. Tell the staff.',
+    });
   }
 
-  // نتأكد إن الكود مو موجود أصلاً بالبايو | make sure the code isn't already in the bio
-  let existingBio = '';
-  try { existingBio = (await roblox.getUser(user.id))?.description || ''; } catch {}
-  let code = roblox.generateCode();
-  for (let n = 0; n < 50 && roblox.bioHasCode(existingBio, code); n++) code = roblox.generateCode();
-
-  pending.set(`${i.guildId}:${i.user.id}`, {
-    robloxId: user.id, username: user.name, displayName: user.displayName, code,
-    expiresAt: Date.now() + v.codeMinutes * 60_000,
-  });
-
+  const url = oauth.createLoginUrl({ guildId: i.guildId, userId: i.user.id, interaction: i });
   const embed = new EmbedBuilder().setColor(BLURPLE).setTitle(tr(lang, 's.stepsTitle')).setDescription(
-    `${tr(lang, 'verify.found', { display: user.displayName, username: user.name })}\n\n`
-    + `**الخطوة 1 | Step 1:** انسخ الكود | Copy the code\n\`\`\`\n${code}\n\`\`\`\n`
-    + `**الخطوة 2 | Step 2:** افتح بروفايلك بروبلوكس ← الصق الكود بوصف الحساب (About) ← Save.\n`
-    + `اكتبه لحاله ككلمة منفصلة (مو ملصوق بكلمة ثانية).\n`
-    + `Open your Roblox profile → paste the code in About → Save. Keep it as a separate word.\n\n`
-    + `**الخطوة 3 | Step 3:** ارجع هنا واضغط تحقق، والبوت يظل يفحص بروفايلك تلقائياً.\n`
-    + `Come back and press Check — the bot keeps re-checking your profile automatically.\n\n`
-    + `⏳ ${v.codeMinutes} min`,
+    '**1.** اضغط الزر تحت وسجّل دخول بروبلوكس ووافق.\n'
+    + '**2.** ارجع للديسكورد، ويتوثق حسابك تلقائياً.\n\n'
+    + '**1.** Press the button below, sign in to Roblox and approve.\n'
+    + '**2.** Come back to Discord — you will be verified automatically.\n\n'
+    + '⏳ 10 min',
   );
   const row = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId('verify:check').setLabel(tr(lang, 's.checkBtn')).setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setLabel('Sign in with Roblox | تسجيل الدخول بروبلوكس').setStyle(ButtonStyle.Link).setURL(url),
     new ButtonBuilder().setCustomId('verify:help').setLabel(tr(lang, 's.helpBtn')).setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder().setLabel(tr(lang, 's.openProfile')).setStyle(ButtonStyle.Link).setURL(`https://www.roblox.com/users/${user.id}/profile`),
   );
-  return i.editReply({ embeds: [embed], components: [row] });
+  return i.reply({ flags: EPHEMERAL, embeds: [embed], components: [row] });
 }
 
-async function onCheck(i) {
-  await i.deferUpdate();
-  const g = db.getGuild(i.guildId);
+// يُستدعى لمن العضو يخلص تسجيل الدخول بروبلوكس | called when the member finishes Roblox sign-in
+oauth.onLogin(async ({ guildId, userId, interaction: i }, user) => {
+  const g = db.getGuild(guildId);
   const lang = g.language;
   const v = g.verify;
-  const key = `${i.guildId}:${i.user.id}`;
-  const warn = (k, vars) => i.followUp({ flags: EPHEMERAL, content: tr(lang, k, vars) });
+  const guild = i.guild ?? await i.client.guilds.fetch(guildId);
 
-  const p = pending.get(key);
-  if (!p || p.expiresAt < Date.now()) { pending.delete(key); return warn('verify.noPending'); }
-  if (checking.has(key)) return warn('verify.cooldown');
-  checking.add(key);
-
-  // رسالة حالة وحدة نحدّثها | one status message we keep editing
-  let status = null;
-  const setStatus = async (content) => {
-    try {
-      if (!status) status = await i.followUp({ flags: EPHEMERAL, content });
-      else await i.webhook.editMessage(status.id, { content });
-    } catch {}
-  };
-
-  try {
-    let user = null;
-    let lastBio = null;
-    let found = false;
-    let tries = 0;
-
-    for (let n = 1; n <= CHECK_ATTEMPTS; n++) {
-      tries = n;
-      let res = null;
-      try { res = await roblox.getUser(p.robloxId); } catch (err) { console.error('Roblox fetch failed:', err.message); }
-      if (res) {
-        user = res;
-        lastBio = res.description;
-        console.log('[verify] try', n, '| expected:', JSON.stringify(p.code), '| bio:', JSON.stringify(res.description), '| name:', res.name);
-        if (roblox.bioHasCode(res.description, p.code)) { found = true; break; }
-      }
-      if (n < CHECK_ATTEMPTS) {
-        await setStatus(`⏳ جاري فحص بروفايلك... | Checking your profile... (${n}/${CHECK_ATTEMPTS})`);
-        await sleep(CHECK_INTERVAL);
-      }
+  if (!v.allowDuplicate) {
+    const taken = Object.entries(db.getLinks(guildId)).some(([discordId, l]) => l.robloxId === user.id && discordId !== userId);
+    if (taken) {
+      await i.editReply({ embeds: [new EmbedBuilder().setColor(0xed4245).setDescription(tr(lang, 'verify.taken'))], components: [] }).catch(() => {});
+      throw new oauth.OAuthError(tr(lang, 'verify.taken'));
     }
-
-    if (!found) {
-      if (lastBio === null) return setStatus(tr(lang, 'verify.robloxDown'));
-      const shown = lastBio.trim() ? truncate(lastBio.replace(/`/g, "'"), 300) : '(فاضي | empty)';
-      return setStatus([
-        `❌ ما لكيت الكود \`${p.code}\` بوصف حسابك (${tries} محاولات).`,
-        `❌ Couldn't find the code \`${p.code}\` in your description (${tries} tries).`,
-        `\nالبوت شاف هذا الوصف | The bot saw:\n\`\`\`\n${shown}\n\`\`\``,
-        `• اكتب الكود لحاله ككلمة منفصلة واضغط Save، وبعدين اضغط تحقق.`,
-        `• Write the code as a separate word, press Save, then press Check.`,
-      ].join('\n'));
-    }
-
-    // ✅ نجح التحقق | verified
-    pending.delete(key);
-    await setStatus('✅ تم التحقق | Verified');
-    const member = await i.guild.members.fetch(i.user.id);
-    db.getLinks(i.guildId)[i.user.id] = { robloxId: user.id, username: user.name, displayName: user.displayName, at: Date.now() };
-    db.save();
-
-    const notes = [];
-    try {
-      if (v.verifiedRole) await member.roles.add(v.verifiedRole, 'Roblox verification');
-      if (v.unverifiedRole && member.roles.cache.has(v.unverifiedRole)) await member.roles.remove(v.unverifiedRole, 'Roblox verification');
-    } catch (err) {
-      console.error('Role update failed:', err.message);
-      notes.push(tr(lang, 'verify.roleFail'));
-    }
-    if (v.changeNickname) {
-      const nick = buildNickname(v.nicknameFormat, user.displayName, user.name);
-      try {
-        await member.setNickname(nick, 'Roblox verification');
-        notes.push(tr(lang, 'verify.nickOk', { nick }));
-      } catch {
-        notes.push(tr(lang, 'verify.nickFail'));
-      }
-    }
-
-    if (v.logChannel) {
-      const ch = await i.guild.channels.fetch(v.logChannel).catch(() => null);
-      ch?.send({
-        embeds: [new EmbedBuilder().setColor(0x57f287).setTitle(tr(lang, 's.logTitle')).setThumbnail(i.user.displayAvatarURL())
-          .setDescription(tr(lang, 'verify.logBody', { user: `<@${i.user.id}>`, display: user.displayName, username: user.name, id: user.id }))
-          .setTimestamp()],
-      }).catch(() => {});
-    }
-
-    const text = [tr(lang, 'verify.success', { display: user.displayName, username: user.name }), ...notes].join('\n\n');
-    return i.editReply({ embeds: [new EmbedBuilder().setColor(0x57f287).setDescription(text)], components: [] });
-  } finally {
-    checking.delete(key);
   }
-}
+
+  const member = await guild.members.fetch(userId);
+  db.getLinks(guildId)[userId] = { robloxId: user.id, username: user.username, displayName: user.displayName, at: Date.now() };
+  db.save();
+
+  const notes = [];
+  try {
+    if (v.verifiedRole) await member.roles.add(v.verifiedRole, 'Roblox verification');
+    if (v.unverifiedRole && member.roles.cache.has(v.unverifiedRole)) await member.roles.remove(v.unverifiedRole, 'Roblox verification');
+  } catch (err) {
+    console.error('Role update failed:', err.message);
+    notes.push(tr(lang, 'verify.roleFail'));
+  }
+  if (v.changeNickname) {
+    const nick = buildNickname(v.nicknameFormat, user.displayName, user.username);
+    try {
+      await member.setNickname(nick, 'Roblox verification');
+      notes.push(tr(lang, 'verify.nickOk', { nick }));
+    } catch {
+      notes.push(tr(lang, 'verify.nickFail'));
+    }
+  }
+
+  if (v.logChannel) {
+    const ch = await guild.channels.fetch(v.logChannel).catch(() => null);
+    ch?.send({
+      embeds: [new EmbedBuilder().setColor(0x57f287).setTitle(tr(lang, 's.logTitle')).setThumbnail(member.user.displayAvatarURL())
+        .setDescription(tr(lang, 'verify.logBody', { user: `<@${userId}>`, display: user.displayName, username: user.username, id: user.id }))
+        .setTimestamp()],
+    }).catch(() => {});
+  }
+
+  const text = [tr(lang, 'verify.success', { display: user.displayName, username: user.username }), ...notes].join('\n\n');
+  await i.editReply({ embeds: [new EmbedBuilder().setColor(0x57f287).setDescription(text)], components: [] }).catch(() => {});
+
+  // نص صفحة الويب | web page text
+  return `تم ربط حساب روبلوكس ${user.displayName} (@${user.username}) بحساب ديسكورد ${member.user.username}.\nارجع للديسكورد.\n\n`
+    + `Roblox account ${user.displayName} (@${user.username}) is now linked to Discord account ${member.user.username}.\nYou can go back to Discord.`;
+});
 
 async function onHelp(i) {
   const lang = getLang(i.guildId);
   return i.reply({
     flags: EPHEMERAL,
-    embeds: [new EmbedBuilder().setColor(BLURPLE).setTitle(tr(lang, 's.helpTitle')).setDescription(tr(lang, 'verify.help'))],
+    embeds: [new EmbedBuilder().setColor(BLURPLE).setTitle(tr(lang, 's.helpTitle')).setDescription(
+      '**1.** اضغط زر التوثيق ثم «تسجيل الدخول بروبلوكس».\n'
+      + '**2.** سجّل دخول بحسابك ووافق. نشوف بس اسم حسابك ورقمه، وما نطلب كلمة سر.\n'
+      + '**3.** ارجع للديسكورد ويتوثق حسابك تلقائياً.\n\n'
+      + '**1.** Press Verify, then "Sign in with Roblox".\n'
+      + '**2.** Sign in and approve. We only see your username and ID — no password.\n'
+      + '**3.** Come back to Discord and you are verified automatically.',
+    )],
   });
 }
 
