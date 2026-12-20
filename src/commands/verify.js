@@ -153,6 +153,16 @@ function requireManage(i) {
 // ---------- أوامر السلاش | slash commands ----------
 
 async function execute(i) {
+  console.log('[verify] command /verify', i.options.getSubcommand(), '| by', i.user.tag);
+  try {
+    return await executeInner(i);
+  } catch (err) {
+    if (!(err instanceof UserError)) console.error('[verify] command error:', err);
+    throw err;
+  }
+}
+
+async function executeInner(i) {
   requireManage(i);
   const g = db.getGuild(i.guildId);
   const lang = g.language;
@@ -236,6 +246,16 @@ async function execute(i) {
 // ---------- الأزرار والنوافذ | buttons & modals ----------
 
 async function handleComponent(i) {
+  console.log('[verify] component', i.customId, '| by', i.user.tag);
+  try {
+    return await handleComponentInner(i);
+  } catch (err) {
+    if (!(err instanceof UserError)) console.error('[verify] component error:', err);
+    throw err;
+  }
+}
+
+async function handleComponentInner(i) {
   const [, action, ...rest] = i.customId.split(':');
   switch (action) {
     case 'start': return onStart(i);
