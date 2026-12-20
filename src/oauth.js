@@ -8,7 +8,10 @@ const CLIENT_SECRET = process.env.ROBLOX_CLIENT_SECRET;
 const PUBLIC_URL = (process.env.PUBLIC_URL || '').trim().replace(/\/+$/, '');
 const PORT = Number(process.env.OAUTH_PORT || process.env.PORT || 3000);
 const CALLBACK_PATH = '/oauth/callback';
-const REDIRECT_URI = `${PUBLIC_URL}${CALLBACK_PATH}`;
+// بدون PUBLIC_URL = الوضع اليدوي: العضو ينسخ رابط الرجوع ويلصقه بالديسكورد
+// no PUBLIC_URL = manual mode: the member copies the redirect URL and pastes it in Discord
+const MANUAL = !PUBLIC_URL;
+const REDIRECT_URI = MANUAL ? `http://localhost${CALLBACK_PATH}` : `${PUBLIC_URL}${CALLBACK_PATH}`;
 const STATE_TTL = 10 * 60_000; // 10 دقايق | 10 minutes
 const API = 'https://apis.roblox.com/oauth/v1';
 
@@ -25,7 +28,7 @@ setInterval(() => {
 }, 60_000).unref();
 
 function isConfigured() {
-  return Boolean(CLIENT_ID && CLIENT_SECRET && /^https?:\/\/[^/]+/.test(PUBLIC_URL));
+  return Boolean(CLIENT_ID && CLIENT_SECRET && (MANUAL || /^https?:\/\/[^/]+/.test(PUBLIC_URL)));
 }
 
 function onLogin(fn) { loginHandler = fn; }
@@ -136,7 +139,7 @@ function ensureServer() {
 
 // ينشئ رابط تسجيل الدخول لعضو | build the sign-in link for one member
 function createLoginUrl(ctx) {
-  ensureServer();
+  if (!MANUAL) ensureServer();
   for (const [k, v] of states) if (v.ctx.guildId === ctx.guildId && v.ctx.userId === ctx.userId) states.delete(k);
   const state = crypto.randomBytes(24).toString('base64url');
   states.set(state, { ctx, expiresAt: Date.now() + STATE_TTL });
@@ -150,4 +153,44 @@ function createLoginUrl(ctx) {
   return `${API}/authorize?${params}`;
 }
 
-module.exports = { isConfigured, onLogin, createLoginUrl, OAuthError, REDIRECT_URI };
+// ---------- الوضع اليدوي | manual mode ----------
+// العضو يلصق رابط الرجوع (فيه code=...) بنافذة بالديسكورد | the member pastes the redirect URL (has code=...)
+async function completeManual(guildId, userId, pasted) {
+  let found = null;
+  for (const [k, v] of states) {
+    if (v.ctx.guildId === guildId && v.ctx.userId === userId && v.expiresAt > Date.now()) found = [k, v];
+  }
+  if (!found) throw new OAuthError('انتهت صلاحية المحاولة. اضغط زر التوثيق من جديد.\nThis attempt expired. Press Verify again.');
+  const [state, entry] = found;
+
+  const text = String(pasted).trim();
+  let code = null;
+  let pastedState = null;
+  let denied = false;
+  try {
+    const u = new URL(text);
+    code = u.searchParams.get('code');
+    pastedState = u.searchParams.get('state');
+    denied = Boolean(u.searchParams.get('error'));
+  } catch {}
+  if (denied) throw new OAuthError('تم إلغاء التوثيق أو ما وافقت على الطلب.\nVerification was cancelled or not approved.');
+  if (!code) {
+    const m = text.match(/[?&]code=([^&\s]+)/);
+    if (m) code = decodeURIComponent(m[1]);
+    else if (/^[\w.~-]{20,}$/.test(text)) code = text; // الكود لحاله | the bare code
+  }
+  if (!code) throw new OAuthError('ما لكيت الكود بالرابط. انسخ الرابط كامل من شريط العنوان (فيه code=).\nNo code found. Copy the full link from the address bar (it contains code=).');
+  if (pastedState && pastedState !== state) throw new OAuthError('هذا الرابط من محاولة قديمة. اضغط زر التوثيق من جديد.\nThis link is from an old attempt. Press Verify again.');
+
+  states.delete(state);
+  let user;
+  try {
+    user = await exchangeCode(code);
+  } catch (err) {
+    console.error('[oauth] manual exchange failed:', err.message);
+    throw new OAuthError('الكود انتهت صلاحيته (دقيقة وحدة بس) أو انستخدم. اضغط توثيق وجرّب من جديد ولصق الرابط بسرعة.\nThe code expired (1 minute only) or was already used. Press Verify and paste the link faster.');
+  }
+  return loginHandler(entry.ctx, user);
+}
+
+module.exports = { isConfigured, isManual: () => MANUAL, onLogin, createLoginUrl, completeManual, OAuthError, REDIRECT_URI };
