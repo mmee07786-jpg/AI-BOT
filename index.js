@@ -64,6 +64,14 @@ async function reportError(interaction, err) {
 }
 
 client.on(Events.InteractionCreate, async (interaction) => {
+  // 🔍 لوق تشخيصي: كل تفاعل يوصل + كم تأخر | diagnostic: every interaction received + its delay
+  try {
+    const what = interaction.isChatInputCommand()
+      ? `/${interaction.commandName} ${interaction.options.getSubcommand(false) ?? ''}`.trim()
+      : (interaction.customId ?? `type ${interaction.type}`);
+    console.log('[interaction]', what, '| by', interaction.user?.tag, '| delay', Date.now() - interaction.createdTimestamp, 'ms');
+  } catch {}
+
   try {
     if (!interaction.inGuild()) {
       if (interaction.isRepliable()) await interaction.reply({ content: tr('both', 'err.guildOnly'), flags: MessageFlags.Ephemeral });
@@ -72,12 +80,14 @@ client.on(Events.InteractionCreate, async (interaction) => {
     if (interaction.isChatInputCommand()) {
       const cmd = commands.get(interaction.commandName);
       if (cmd) await cmd.execute(interaction);
+      else console.warn('[interaction] no handler for command:', interaction.commandName);
     } else if (interaction.isAutocomplete()) {
       const cmd = commands.get(interaction.commandName);
       if (cmd?.autocomplete) await cmd.autocomplete(interaction);
     } else if (interaction.isButton() || interaction.isModalSubmit() || interaction.isAnySelectMenu()) {
       const handler = componentHandlers.get(interaction.customId.split(':')[0]);
       if (handler) await handler(interaction);
+      else console.warn('[interaction] no handler for component:', interaction.customId);
     }
   } catch (err) {
     if (interaction.isAutocomplete()) return console.error('Autocomplete error:', err.message);
@@ -93,6 +103,11 @@ client.on(Events.GuildMemberRemove, (member) => {
 });
 
 client.on(Events.Error, (e) => console.error('Client error:', e));
+client.on(Events.Warn, (m) => console.warn('Client warn:', m));
+client.on(Events.ShardDisconnect, (ev, id) => console.warn(`[gateway] shard ${id} disconnected (code ${ev?.code})`));
+client.on(Events.ShardReconnecting, (id) => console.warn(`[gateway] shard ${id} reconnecting...`));
+client.on(Events.ShardResume, (id) => console.log(`[gateway] shard ${id} resumed`));
+client.on(Events.ShardError, (e, id) => console.error(`[gateway] shard ${id} error:`, e.message));
 process.on('unhandledRejection', (e) => console.error('Unhandled rejection:', e));
 
 client.login(process.env.TOKEN);
