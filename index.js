@@ -1,6 +1,6 @@
 // نقطة تشغيل البوت | Bot entry point
 require('dotenv').config();
-const { Client, GatewayIntentBits, Events, MessageFlags } = require('discord.js');
+const { Client, GatewayIntentBits, Partials, Events, MessageFlags } = require('discord.js');
 const { tr, getLang } = require('./src/i18n');
 const { UserError } = require('./src/utils');
 
@@ -9,26 +9,43 @@ if (!process.env.TOKEN) {
   process.exit(1);
 }
 
+const welcome = require('./src/commands/welcome');
+const autoreply = require('./src/commands/autoreply');
+const tickets = require('./src/commands/tickets');
+
 const modules = [
   require('./src/commands/verify'),
   require('./src/commands/top'),
   require('./src/commands/moderation'),
   require('./src/commands/autorole'),
   require('./src/commands/settings'),
+  welcome,
+  autoreply,
+  tickets,
 ];
 
 const commands = new Map();
 const componentHandlers = new Map();
 for (const m of modules) {
   for (const c of m.commands) commands.set(c.data.name, c);
-  if (m.componentPrefix) componentHandlers.set(m.componentPrefix, m.handleComponent);
+  // componentPrefix ممكن يكون نص واحد أو قائمة
+  for (const p of [].concat(m.componentPrefix ?? [])) componentHandlers.set(p, m.handleComponent);
 }
 
-// GuildMembers = صلاحية مميزة لازم تتفعل من بوابة المطورين | privileged intent, enable it in the developer portal
-const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers] });
+// GuildMembers و MessageContent صلاحيات مميزة لازم تتفعل من بوابة المطورين
+const client = new Client({
+  intents: [
+    GatewayIntentBits.Guilds,
+    GatewayIntentBits.GuildMembers,
+    GatewayIntentBits.GuildMessages,
+    GatewayIntentBits.MessageContent,
+  ],
+  partials: [Partials.GuildMember], // حتى توصل المغادرة لعضو مو محفوظ بالذاكرة
+});
 
 client.once(Events.ClientReady, async (c) => {
   console.log(`✅ Logged in as ${c.user.tag} | تم تسجيل الدخول`);
+  for (const m of modules) m.onReady?.(c);
   const body = [...commands.values()].map((x) => x.data.toJSON());
   try {
     if (process.env.GUILD_ID) {
@@ -73,7 +90,9 @@ client.on(Events.InteractionCreate, async (interaction) => {
   } catch {}
 
   try {
-    if (!interaction.inGuild()) {
+    // أزرار تقييم التذاكر تنضغط بالخاص، فلازم تمر قبل فحص السيرفر
+    const isRating = interaction.customId?.startsWith('tk_rate:');
+    if (!interaction.inGuild() && !isRating) {
       if (interaction.isRepliable()) await interaction.reply({ content: tr('both', 'err.guildOnly'), flags: MessageFlags.Ephemeral });
       return;
     }
@@ -97,9 +116,14 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
 client.on(Events.GuildMemberAdd, (member) => {
   require('./src/commands/autorole').onMemberAdd(member).catch((e) => console.error('Auto role error:', e.message));
+  welcome.onMemberAdd(member).catch((e) => console.error('Welcome error:', e.message));
 });
 client.on(Events.GuildMemberRemove, (member) => {
   try { require('./src/commands/verify').onMemberRemove(member); } catch (e) { console.error(e.message); }
+  welcome.onMemberRemove(member).catch((e) => console.error('Leave error:', e.message));
+});
+client.on(Events.MessageCreate, (message) => {
+  autoreply.onMessage(message).catch((e) => console.error('Auto reply error:', e.message));
 });
 
 client.on(Events.Error, (e) => console.error('Client error:', e));
