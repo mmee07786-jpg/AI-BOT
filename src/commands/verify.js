@@ -1,57 +1,42 @@
-// نظام توثيق روبلوكس بالكود في البايو | Roblox verification (bio code)
+// توثيق روبلوكس: يوزر -> صورة السكن -> "هل هذا حسابك؟"
 const {
   SlashCommandBuilder, PermissionFlagsBits, ChannelType, EmbedBuilder, ActionRowBuilder, ButtonBuilder,
   ButtonStyle, ModalBuilder, TextInputBuilder, TextInputStyle, MessageFlags,
 } = require('discord.js');
 const db = require('../db');
+const roblox = require('../roblox');
 const { tr, getLang } = require('../i18n');
-const oauth = require('../oauth');
 const { UserError, parseColor, colorToHex, isHttpUrl, truncate } = require('../utils');
 
 const EPHEMERAL = MessageFlags.Ephemeral;
 const BLURPLE = 0x5865f2;
-
 const channelTypes = [ChannelType.GuildText, ChannelType.GuildAnnouncement];
+const PANEL_DESC = 'اضغط زر التوثيق واكتب يوزرك في روبلوكس.';
 
 const data = new SlashCommandBuilder()
   .setName('verify')
-  .setDescription('نظام توثيق روبلوكس | Roblox verification system')
+  .setDescription('نظام توثيق روبلوكس')
   .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
   .setDMPermission(false)
-  .addSubcommand((s) => s
-    .setName('setup')
-    .setDescription('إرسال لوحة التوثيق في روم | Send the verification panel to a channel')
-    .addChannelOption((o) => o.setName('channel').setDescription('روم التوثيق | Verification channel').addChannelTypes(...channelTypes).setRequired(true))
-    .addRoleOption((o) => o.setName('verified_role').setDescription('رتبة الموثّقين | Role given after verifying').setRequired(true))
-    .addRoleOption((o) => o.setName('unverified_role').setDescription('رتبة تنسحب عند التوثيق (اختياري) | Role removed on verify (optional)')))
-  .addSubcommand((s) => s
-    .setName('edit')
-    .setDescription('تعديل رسالة لوحة التوثيق | Edit the verification panel message'))
-  .addSubcommand((s) => s
-    .setName('settings')
-    .setDescription('إعدادات التوثيق (بدون خيارات = عرض) | Verification settings (no options = show)')
-    .addStringOption((o) => o.setName('nickname_format').setDescription('صيغة الاسم {display} {username} | Nickname format').setMaxLength(60))
-    .addBooleanOption((o) => o.setName('change_nickname').setDescription('تغيير اسم العضو عند التوثيق | Change nickname on verify'))
-    .addBooleanOption((o) => o.setName('allow_duplicate').setDescription('السماح بربط نفس حساب روبلوكس بأكثر من عضو | Allow one Roblox account on many members'))
-    .addIntegerOption((o) => o.setName('code_minutes').setDescription('مدة صلاحية الكود بالدقائق | Code validity in minutes').setMinValue(3).setMaxValue(60))
-    .addRoleOption((o) => o.setName('verified_role').setDescription('رتبة الموثّقين | Verified role'))
-    .addRoleOption((o) => o.setName('unverified_role').setDescription('رتبة غير الموثّقين | Unverified role'))
-    .addChannelOption((o) => o.setName('log_channel').setDescription('روم سجل التوثيق | Verification log channel').addChannelTypes(...channelTypes)))
-  .addSubcommand((s) => s
-    .setName('unlink')
-    .setDescription('فك ربط حساب روبلوكس من عضو | Unlink a member from Roblox')
-    .addUserOption((o) => o.setName('user').setDescription('العضو | Member').setRequired(true)))
-  .addSubcommand((s) => s
-    .setName('lookup')
-    .setDescription('عرض حساب روبلوكس المرتبط بعضو | Show a member\'s linked Roblox account')
-    .addUserOption((o) => o.setName('user').setDescription('العضو | Member').setRequired(true)));
-
-// ---------- أدوات مساعدة | helpers ----------
+  .addSubcommand((s) => s.setName('setup').setDescription('إرسال لوحة التوثيق')
+    .addChannelOption((o) => o.setName('channel').setDescription('روم التوثيق').addChannelTypes(...channelTypes).setRequired(true))
+    .addRoleOption((o) => o.setName('verified_role').setDescription('رتبة الموثقين').setRequired(true))
+    .addRoleOption((o) => o.setName('unverified_role').setDescription('رتبة تنسحب عند التوثيق')))
+  .addSubcommand((s) => s.setName('edit').setDescription('تعديل رسالة اللوحة'))
+  .addSubcommand((s) => s.setName('settings').setDescription('إعدادات التوثيق (بدون خيارات = عرض)')
+    .addStringOption((o) => o.setName('nickname_format').setDescription('صيغة الاسم {display} {username}').setMaxLength(60))
+    .addBooleanOption((o) => o.setName('change_nickname').setDescription('تغيير الاسم تلقائياً'))
+    .addBooleanOption((o) => o.setName('allow_duplicate').setDescription('نفس حساب روبلوكس لأكثر من عضو'))
+    .addRoleOption((o) => o.setName('verified_role').setDescription('رتبة الموثقين'))
+    .addRoleOption((o) => o.setName('unverified_role').setDescription('رتبة غير الموثقين'))
+    .addChannelOption((o) => o.setName('log_channel').setDescription('روم السجل').addChannelTypes(...channelTypes)))
+  .addSubcommand((s) => s.setName('unlink').setDescription('فك ربط عضو')
+    .addUserOption((o) => o.setName('user').setDescription('العضو').setRequired(true)))
+  .addSubcommand((s) => s.setName('lookup').setDescription('عرض حساب العضو')
+    .addUserOption((o) => o.setName('user').setDescription('العضو').setRequired(true)));
 
 function checkRole(guild, role) {
-  if (role.id === guild.id || role.managed || !role.editable) {
-    throw new UserError('verify.roleBad', { role: role.name });
-  }
+  if (role.id === guild.id || role.managed || !role.editable) throw new UserError('verify.roleBad', { role: role.name });
 }
 
 function buildNickname(format, display, username) {
@@ -60,79 +45,60 @@ function buildNickname(format, display, username) {
   let nick = render(display);
   if (len(nick) > 32) {
     const chars = Array.from(display);
-    const over = len(nick) - 32;
-    const keep = Math.max(1, chars.length - over - 1);
-    nick = render(chars.slice(0, keep).join('') + '…');
+    nick = render(chars.slice(0, Math.max(1, chars.length - (len(nick) - 32) - 1)).join('') + '…');
   }
-  if (len(nick) > 32) nick = Array.from(nick).slice(0, 32).join('');
-  return nick;
+  return Array.from(nick).slice(0, 32).join('');
 }
+
+const button = (id, label, style) => new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style);
 
 function panelPayload(guild) {
   const g = db.getGuild(guild.id);
-  const lang = g.language;
   const p = g.verify.panel;
   const embed = new EmbedBuilder()
-    .setTitle(p.title || tr(lang, 's.panelTitle'))
-    .setDescription(p.description || tr(lang, 'verify.panelDesc'))
+    .setTitle(p.title || tr(g.language, 's.panelTitle'))
+    .setDescription(p.description || PANEL_DESC)
     .setColor(p.color ?? BLURPLE);
   if (p.image) embed.setImage(p.image);
   if (p.thumbnail) embed.setThumbnail(p.thumbnail);
-  const row = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId('verify:start').setLabel(tr(lang, 's.verifyBtn')).setStyle(ButtonStyle.Success),
-    new ButtonBuilder().setCustomId('verify:help').setLabel(tr(lang, 's.helpBtn')).setStyle(ButtonStyle.Secondary),
-  );
-  return { embeds: [embed], components: [row] };
+  return { embeds: [embed], components: [new ActionRowBuilder().addComponents(
+    button('verify:start', tr(g.language, 's.verifyBtn'), ButtonStyle.Success),
+    button('verify:help', tr(g.language, 's.helpBtn'), ButtonStyle.Secondary))] };
 }
 
-// ينشر أو يعدّل رسالة اللوحة | send or edit the panel message
 async function publishPanel(guild) {
   const v = db.getGuild(guild.id).verify;
   const channel = await guild.channels.fetch(v.channelId).catch(() => null);
   if (!channel) throw new UserError('verify.channelFail');
-  const payload = panelPayload(guild);
   try {
+    const payload = panelPayload(guild);
     if (v.messageId) {
       const msg = await channel.messages.fetch(v.messageId).catch(() => null);
-      if (msg && msg.editable) { await msg.edit(payload); return msg; }
+      if (msg?.editable) { await msg.edit(payload); return msg; }
     }
     const sent = await channel.send(payload);
     v.messageId = sent.id;
     db.save();
     return sent;
-  } catch (err) {
-    if (err instanceof UserError) throw err;
+  } catch {
     throw new UserError('verify.channelFail');
   }
 }
 
-async function deleteOldPanel(guild, channelId, messageId) {
-  if (!channelId || !messageId) return;
-  try {
-    const ch = await guild.channels.fetch(channelId);
-    const msg = await ch.messages.fetch(messageId);
-    await msg.delete();
-  } catch {}
-}
-
 function panelModal(customId, lang, p) {
   const modal = new ModalBuilder().setCustomId(customId).setTitle(truncate(tr(lang, 's.panelModalTitle'), 45));
-  const field = (id, label, style, placeholder, value, max) => {
-    const input = new TextInputBuilder()
-      .setCustomId(id).setLabel(truncate(label, 45)).setStyle(style).setRequired(false)
-      .setMaxLength(max).setPlaceholder(truncate(placeholder, 100));
+  const field = (id, key, style, value, max) => {
+    const input = new TextInputBuilder().setCustomId(id).setLabel(truncate(tr(lang, key), 45))
+      .setStyle(style).setRequired(false).setMaxLength(max);
     if (value) input.setValue(String(value).slice(0, max));
     return new ActionRowBuilder().addComponents(input);
   };
-  const ph = tr(lang, 's.phDefault');
-  modal.addComponents(
-    field('title', tr(lang, 's.fTitle'), TextInputStyle.Short, ph, p.title, 256),
-    field('description', tr(lang, 's.fDesc'), TextInputStyle.Paragraph, ph, p.description, 4000),
-    field('color', tr(lang, 's.fColor'), TextInputStyle.Short, '#5865F2', p.color != null ? colorToHex(p.color) : '', 7),
-    field('image', tr(lang, 's.fImage'), TextInputStyle.Short, 'https://...', p.image, 500),
-    field('thumbnail', tr(lang, 's.fThumb'), TextInputStyle.Short, 'https://...', p.thumbnail, 500),
-  );
-  return modal;
+  return modal.addComponents(
+    field('title', 's.fTitle', TextInputStyle.Short, p.title, 256),
+    field('description', 's.fDesc', TextInputStyle.Paragraph, p.description, 4000),
+    field('color', 's.fColor', TextInputStyle.Short, p.color != null ? colorToHex(p.color) : '', 7),
+    field('image', 's.fImage', TextInputStyle.Short, p.image, 500),
+    field('thumbnail', 's.fThumb', TextInputStyle.Short, p.thumbnail, 500));
 }
 
 function readPanel(i) {
@@ -150,24 +116,12 @@ function requireManage(i) {
   if (!i.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) throw new UserError('err.perm');
 }
 
-// ---------- أوامر السلاش | slash commands ----------
-
 async function execute(i) {
-  console.log('[verify] command /verify', i.options.getSubcommand(), '| by', i.user.tag);
-  try {
-    return await executeInner(i);
-  } catch (err) {
-    if (!(err instanceof UserError)) console.error('[verify] command error:', err);
-    throw err;
-  }
-}
-
-async function executeInner(i) {
   requireManage(i);
   const g = db.getGuild(i.guildId);
-  const lang = g.language;
   const v = g.verify;
   const o = i.options;
+  const reply = (content) => i.reply({ flags: EPHEMERAL, content, allowedMentions: { parse: [] } });
 
   switch (o.getSubcommand()) {
     case 'setup': {
@@ -177,17 +131,12 @@ async function executeInner(i) {
       checkRole(i.guild, verified);
       if (unverified) checkRole(i.guild, unverified);
       const need = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks];
-      if (!channel.permissionsFor(i.guild.members.me)?.has(need)) {
-        throw new UserError('err.botPerm', { perm: 'View Channel, Send Messages, Embed Links' });
-      }
-      return i.showModal(panelModal(`verify:setup:${channel.id}:${verified.id}:${unverified?.id ?? 0}`, lang, v.panel));
+      if (!channel.permissionsFor(i.guild.members.me)?.has(need)) throw new UserError('err.botPerm', { perm: 'View Channel, Send Messages, Embed Links' });
+      return i.showModal(panelModal(`verify:setup:${channel.id}:${verified.id}:${unverified?.id ?? 0}`, g.language, v.panel));
     }
-
-    case 'edit': {
+    case 'edit':
       if (!v.channelId) throw new UserError('verify.noSetup');
-      return i.showModal(panelModal('verify:edit', lang, v.panel));
-    }
-
+      return i.showModal(panelModal('verify:edit', g.language, v.panel));
     case 'settings': {
       const nf = o.getString('nickname_format');
       if (nf !== null) {
@@ -196,27 +145,15 @@ async function executeInner(i) {
       }
       const cn = o.getBoolean('change_nickname'); if (cn !== null) v.changeNickname = cn;
       const ad = o.getBoolean('allow_duplicate'); if (ad !== null) v.allowDuplicate = ad;
-      const cm = o.getInteger('code_minutes'); if (cm !== null) v.codeMinutes = cm;
       const vr = o.getRole('verified_role'); if (vr) { checkRole(i.guild, vr); v.verifiedRole = vr.id; }
       const ur = o.getRole('unverified_role'); if (ur) { checkRole(i.guild, ur); v.unverifiedRole = ur.id; }
       const lc = o.getChannel('log_channel'); if (lc) v.logChannel = lc.id;
       db.save();
-      const yes = tr(lang, 's.yes'); const no = tr(lang, 's.no'); const none = '—';
-      return i.reply({
-        flags: EPHEMERAL,
-        embeds: [new EmbedBuilder().setColor(BLURPLE).setTitle(tr(lang, 's.settingsTitle')).setDescription(tr(lang, 'verify.summary', {
-          channel: v.channelId ? `<#${v.channelId}>` : none,
-          verified: v.verifiedRole ? `<@&${v.verifiedRole}>` : none,
-          unverified: v.unverifiedRole ? `<@&${v.unverifiedRole}>` : none,
-          log: v.logChannel ? `<#${v.logChannel}>` : none,
-          format: v.nicknameFormat,
-          nick: v.changeNickname ? yes : no,
-          dup: v.allowDuplicate ? yes : no,
-          minutes: v.codeMinutes,
-        }))],
-      });
+      const role = (id) => (id ? `<@&${id}>` : '—');
+      const chan = (id) => (id ? `<#${id}>` : '—');
+      return reply(`روم اللوحة: ${chan(v.channelId)}\nرتبة الموثقين: ${role(v.verifiedRole)}\nرتبة غير الموثقين: ${role(v.unverifiedRole)}\n`
+        + `روم السجل: ${chan(v.logChannel)}\nصيغة الاسم: \`${v.nicknameFormat}\`\nتغيير الاسم: ${v.changeNickname ? '✅' : '❌'}\nتكرار الحساب: ${v.allowDuplicate ? '✅' : '❌'}`);
     }
-
     case 'unlink': {
       const user = o.getUser('user', true);
       const links = db.getLinks(i.guildId);
@@ -224,222 +161,117 @@ async function executeInner(i) {
       delete links[user.id];
       db.save();
       const member = await i.guild.members.fetch(user.id).catch(() => null);
-      if (member && v.verifiedRole) await member.roles.remove(v.verifiedRole, 'Roblox unlink').catch(() => {});
-      return i.reply({ flags: EPHEMERAL, content: tr(lang, 'verify.unlinked', { user: `<@${user.id}>` }) });
+      if (member && v.verifiedRole) await member.roles.remove(v.verifiedRole).catch(() => {});
+      return reply(tr(g.language, 'verify.unlinked', { user: `<@${user.id}>` }));
     }
-
     case 'lookup': {
       const user = o.getUser('user', true);
-      const link = db.getLinks(i.guildId)[user.id];
-      if (!link) throw new UserError('verify.noLink', { user: `<@${user.id}>` });
-      return i.reply({
-        flags: EPHEMERAL,
-        content: tr(lang, 'verify.lookup', {
-          user: `<@${user.id}>`, display: link.displayName, username: link.username, id: link.robloxId,
-          url: `https://www.roblox.com/users/${link.robloxId}/profile`, ts: Math.floor(link.at / 1000),
-        }),
-      });
+      const l = db.getLinks(i.guildId)[user.id];
+      if (!l) throw new UserError('verify.noLink', { user: `<@${user.id}>` });
+      return reply(`<@${user.id}> = ${l.displayName} (@${l.username})\nhttps://www.roblox.com/users/${l.robloxId}/profile`);
     }
   }
 }
 
-// ---------- الأزرار والنوافذ | buttons & modals ----------
+function usernameModal() {
+  return new ModalBuilder().setCustomId('verify:name').setTitle('توثيق روبلوكس').addComponents(
+    new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('username')
+      .setLabel('اكتب يوزرك في روبلوكس').setStyle(TextInputStyle.Short).setRequired(true).setMinLength(3).setMaxLength(20)));
+}
+
+function ensureCanVerify(i) {
+  const v = db.getGuild(i.guildId).verify;
+  if (!v.verifiedRole) throw new UserError('verify.notConfigured');
+  const l = db.getLinks(i.guildId)[i.user.id];
+  if (l && i.member.roles.cache.has(v.verifiedRole)) throw new UserError('verify.alreadyVerified', { display: l.displayName, username: l.username });
+}
+
+async function onName(i) {
+  ensureCanVerify(i);
+  await i.deferReply({ flags: EPHEMERAL });
+  const user = await roblox.findUserByName(i.fields.getTextInputValue('username').trim().replace(/^@/, ''));
+  if (!user) {
+    return i.editReply({ content: '❌ ما لقيت هذا اليوزر، تأكد منه.', components: [new ActionRowBuilder().addComponents(
+      button('verify:start', 'اكتب اليوزر من جديد', ButtonStyle.Primary))] });
+  }
+  const embed = new EmbedBuilder().setColor(BLURPLE).setTitle('هل هذا حسابك؟')
+    .setDescription(`**الاسم:** ${user.displayName}\n**اليوزر:** @${user.name}`);
+  const avatar = await roblox.getAvatar(user.id);
+  if (avatar) embed.setImage(avatar);
+  return i.editReply({ embeds: [embed], components: [new ActionRowBuilder().addComponents(
+    button(`verify:yes:${user.id}`, 'نعم', ButtonStyle.Success),
+    button('verify:start', 'لا', ButtonStyle.Danger))] });
+}
+
+async function onYes(i, robloxId) {
+  ensureCanVerify(i);
+  await i.deferUpdate();
+  const g = db.getGuild(i.guildId);
+  const v = g.verify;
+  const user = await roblox.getUser(robloxId);
+  const done = (text, color) => i.editReply({ content: '', embeds: [new EmbedBuilder().setColor(color).setDescription(text)], components: [] });
+  if (!user) return done('❌ ما قدرت أجيب الحساب، حاول مرة ثانية.', 0xed4245);
+
+  const links = db.getLinks(i.guildId);
+  if (!v.allowDuplicate && Object.entries(links).some(([id, l]) => l.robloxId === user.id && id !== i.user.id)) {
+    return done(tr(g.language, 'verify.taken'), 0xed4245);
+  }
+  links[i.user.id] = { robloxId: user.id, username: user.name, displayName: user.displayName, at: Date.now() };
+  db.save();
+
+  const notes = ['✅ تم توثيقك.'];
+  try {
+    await i.member.roles.add(v.verifiedRole, 'Roblox verification');
+    if (v.unverifiedRole) await i.member.roles.remove(v.unverifiedRole, 'Roblox verification');
+  } catch { notes.push(tr(g.language, 'verify.roleFail')); }
+  if (v.changeNickname) {
+    const nick = buildNickname(v.nicknameFormat, user.displayName, user.name);
+    try {
+      await i.member.setNickname(nick, 'Roblox verification');
+      notes.push(tr(g.language, 'verify.nickOk', { nick }));
+    } catch { notes.push(tr(g.language, 'verify.nickFail')); }
+  }
+  if (v.logChannel) {
+    const ch = await i.guild.channels.fetch(v.logChannel).catch(() => null);
+    ch?.send({ allowedMentions: { parse: [] }, content: `✅ <@${i.user.id}> توثق بحساب ${user.displayName} (@${user.name}) | ${user.id}` }).catch(() => {});
+  }
+  return done(notes.join('\n'), 0x57f287);
+}
 
 async function handleComponent(i) {
-  console.log('[verify] component', i.customId, '| by', i.user.tag);
-  try {
-    return await handleComponentInner(i);
-  } catch (err) {
-    if (!(err instanceof UserError)) console.error('[verify] component error:', err);
-    throw err;
-  }
-}
-
-async function handleComponentInner(i) {
   const [, action, ...rest] = i.customId.split(':');
-  switch (action) {
-    case 'start': return onStart(i);
-    case 'paste': return onPaste(i);
-    case 'pastesubmit': return onPasteSubmit(i);
-    case 'help': return onHelp(i);
-    case 'setup': return onSetupSubmit(i, rest);
-    case 'edit': return onEditSubmit(i);
-    case 'name':
-    case 'check': return onOldButton(i); // أزرار قديمة | buttons from the old bio system
+  if (action === 'start') { ensureCanVerify(i); return i.showModal(usernameModal()); }
+  if (action === 'name' && i.isModalSubmit()) return onName(i);
+  if (action === 'yes') return onYes(i, rest[0]);
+  if (action === 'help') {
+    return i.reply({ flags: EPHEMERAL, content: '1. اضغط زر التوثيق.\n2. اكتب يوزرك في روبلوكس.\n3. إذا الصورة صورتك اضغط «نعم».' });
   }
-}
-
-function onOldButton(i) {
-  return i.reply({
-    flags: EPHEMERAL,
-    content: 'تغيّر نظام التوثيق. اضغط زر التوثيق من اللوحة من جديد.\nThe verification system changed. Press the Verify button on the panel again.',
-  });
-}
-
-async function onStart(i) {
-  const g = db.getGuild(i.guildId);
-  const lang = g.language;
-  const v = g.verify;
-  if (!v.verifiedRole) throw new UserError('verify.notConfigured');
-  const link = db.getLinks(i.guildId)[i.user.id];
-  if (link && i.member.roles.cache.has(v.verifiedRole)) {
-    throw new UserError('verify.alreadyVerified', { display: link.displayName, username: link.username });
-  }
-  if (!oauth.isConfigured()) {
-    return i.reply({
-      flags: EPHEMERAL,
-      content: '⚠️ التوثيق غير مكتمل الإعداد (ROBLOX_CLIENT_ID / ROBLOX_CLIENT_SECRET). بلّغ الإدارة.\n⚠️ Verification is not fully set up. Tell the staff.',
-    });
-  }
-
-  const url = oauth.createLoginUrl({ guildId: i.guildId, userId: i.user.id, interaction: i });
-  const manual = oauth.isManual();
-  const embed = new EmbedBuilder().setColor(BLURPLE).setTitle(tr(lang, 's.stepsTitle')).setDescription(manual
-    ? '**1.** اضغط «تسجيل الدخول بروبلوكس» ووافق.\n'
-      + '**2.** بعدها تطلع صفحة ما تفتح (خطأ) — هذا طبيعي! انسخ **رابط الصفحة كامل** من شريط العنوان (فيه `code=`).\n'
-      + '**3.** ارجع هنا، اضغط «📋 لصقت الرابط» والصقه.\n'
-      + '⚠️ عندك **دقيقة وحدة** بس بعد الموافقة.\n\n'
-      + '**1.** Press "Sign in with Roblox" and approve.\n'
-      + '**2.** An error page will open — that is normal! Copy the **full page link** from the address bar (it has `code=`).\n'
-      + '**3.** Come back, press "📋 I copied the link" and paste it.\n'
-      + '⚠️ You only have **1 minute** after approving.'
-    : '**1.** اضغط الزر تحت وسجّل دخول بروبلوكس ووافق.\n'
-      + '**2.** ارجع للديسكورد، ويتوثق حسابك تلقائياً.\n\n'
-      + '**1.** Press the button below, sign in to Roblox and approve.\n'
-      + '**2.** Come back to Discord — you will be verified automatically.\n\n'
-      + '⏳ 10 min',
-  );
-  const row = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setLabel('Sign in with Roblox | تسجيل الدخول بروبلوكس').setStyle(ButtonStyle.Link).setURL(url),
-  );
-  if (manual) row.addComponents(new ButtonBuilder().setCustomId('verify:paste').setLabel('📋 لصقت الرابط | I copied the link').setStyle(ButtonStyle.Primary));
-  row.addComponents(new ButtonBuilder().setCustomId('verify:help').setLabel(tr(lang, 's.helpBtn')).setStyle(ButtonStyle.Secondary));
-  return i.reply({ flags: EPHEMERAL, embeds: [embed], components: [row] });
-}
-
-// الوضع اليدوي: نافذة لصق الرابط | manual mode: paste-the-link modal
-async function onPaste(i) {
-  const input = new TextInputBuilder()
-    .setCustomId('link').setLabel('الصق الرابط كامل | Paste the full link').setStyle(TextInputStyle.Paragraph)
-    .setRequired(true).setMinLength(10).setMaxLength(2000).setPlaceholder('http://localhost/oauth/callback?code=...');
-  const modal = new ModalBuilder().setCustomId('verify:pastesubmit').setTitle('Roblox')
-    .addComponents(new ActionRowBuilder().addComponents(input));
-  return i.showModal(modal);
-}
-
-async function onPasteSubmit(i) {
-  await i.deferReply({ flags: EPHEMERAL });
-  try {
-    const text = await oauth.completeManual(i.guildId, i.user.id, i.fields.getTextInputValue('link'));
-    return i.editReply({ content: `✅ ${text}` });
-  } catch (err) {
-    if (err instanceof oauth.OAuthError) return i.editReply({ content: `❌ ${err.message}` });
-    console.error('[verify] paste error:', err);
-    return i.editReply({ content: '❌ صار خطأ، جرّب مرة ثانية.\n❌ Something went wrong, try again.' });
-  }
-}
-
-// يُستدعى لمن العضو يخلص تسجيل الدخول بروبلوكس | called when the member finishes Roblox sign-in
-oauth.onLogin(async ({ guildId, userId, interaction: i }, user) => {
-  const g = db.getGuild(guildId);
-  const lang = g.language;
-  const v = g.verify;
-  const guild = i.guild ?? await i.client.guilds.fetch(guildId);
-
-  if (!v.allowDuplicate) {
-    const taken = Object.entries(db.getLinks(guildId)).some(([discordId, l]) => l.robloxId === user.id && discordId !== userId);
-    if (taken) {
-      await i.editReply({ embeds: [new EmbedBuilder().setColor(0xed4245).setDescription(tr(lang, 'verify.taken'))], components: [] }).catch(() => {});
-      throw new oauth.OAuthError(tr(lang, 'verify.taken'));
+  if (action === 'setup' || action === 'edit') {
+    requireManage(i);
+    const panel = readPanel(i);
+    await i.deferReply({ flags: EPHEMERAL });
+    const v = db.getGuild(i.guildId).verify;
+    if (action === 'setup') {
+      const [channelId, verifiedId, unverifiedId] = rest;
+      if (v.channelId && v.channelId !== channelId) {
+        const old = await i.guild.channels.fetch(v.channelId).catch(() => null);
+        const msg = v.messageId && await old?.messages.fetch(v.messageId).catch(() => null);
+        if (msg) await msg.delete().catch(() => {});
+        v.messageId = null;
+      }
+      v.channelId = channelId;
+      v.verifiedRole = verifiedId;
+      v.unverifiedRole = unverifiedId === '0' ? null : unverifiedId;
     }
+    v.panel = panel;
+    db.save();
+    const sent = await publishPanel(i.guild);
+    return i.editReply({ content: tr(getLang(i.guildId), action === 'setup' ? 'verify.setupDone' : 'verify.editDone', { channel: `<#${v.channelId}>`, url: sent.url }) });
   }
-
-  const member = await guild.members.fetch(userId);
-  db.getLinks(guildId)[userId] = { robloxId: user.id, username: user.username, displayName: user.displayName, at: Date.now() };
-  db.save();
-
-  const notes = [];
-  try {
-    if (v.verifiedRole) await member.roles.add(v.verifiedRole, 'Roblox verification');
-    if (v.unverifiedRole && member.roles.cache.has(v.unverifiedRole)) await member.roles.remove(v.unverifiedRole, 'Roblox verification');
-  } catch (err) {
-    console.error('Role update failed:', err.message);
-    notes.push(tr(lang, 'verify.roleFail'));
-  }
-  if (v.changeNickname) {
-    const nick = buildNickname(v.nicknameFormat, user.displayName, user.username);
-    try {
-      await member.setNickname(nick, 'Roblox verification');
-      notes.push(tr(lang, 'verify.nickOk', { nick }));
-    } catch {
-      notes.push(tr(lang, 'verify.nickFail'));
-    }
-  }
-
-  if (v.logChannel) {
-    const ch = await guild.channels.fetch(v.logChannel).catch(() => null);
-    ch?.send({
-      embeds: [new EmbedBuilder().setColor(0x57f287).setTitle(tr(lang, 's.logTitle')).setThumbnail(member.user.displayAvatarURL())
-        .setDescription(tr(lang, 'verify.logBody', { user: `<@${userId}>`, display: user.displayName, username: user.username, id: user.id }))
-        .setTimestamp()],
-    }).catch(() => {});
-  }
-
-  const text = [tr(lang, 'verify.success', { display: user.displayName, username: user.username }), ...notes].join('\n\n');
-  await i.editReply({ embeds: [new EmbedBuilder().setColor(0x57f287).setDescription(text)], components: [] }).catch(() => {});
-
-  // نص صفحة الويب | web page text
-  return `تم ربط حساب روبلوكس ${user.displayName} (@${user.username}) بحساب ديسكورد ${member.user.username}.\nارجع للديسكورد.\n\n`
-    + `Roblox account ${user.displayName} (@${user.username}) is now linked to Discord account ${member.user.username}.\nYou can go back to Discord.`;
-});
-
-async function onHelp(i) {
-  const lang = getLang(i.guildId);
-  return i.reply({
-    flags: EPHEMERAL,
-    embeds: [new EmbedBuilder().setColor(BLURPLE).setTitle(tr(lang, 's.helpTitle')).setDescription(
-      '**1.** اضغط زر التوثيق ثم «تسجيل الدخول بروبلوكس».\n'
-      + '**2.** سجّل دخول بحسابك ووافق. نشوف بس اسم حسابك ورقمه، وما نطلب كلمة سر.\n'
-      + '**3.** ارجع للديسكورد ويتوثق حسابك تلقائياً.\n\n'
-      + '**1.** Press Verify, then "Sign in with Roblox".\n'
-      + '**2.** Sign in and approve. We only see your username and ID — no password.\n'
-      + '**3.** Come back to Discord and you are verified automatically.',
-    )],
-  });
+  // أزرار النظام القديم
+  return i.reply({ flags: EPHEMERAL, content: 'تغيّر نظام التوثيق، اضغط زر التوثيق من اللوحة.' });
 }
 
-async function onSetupSubmit(i, [channelId, verifiedId, unverifiedId]) {
-  requireManage(i);
-  const panel = readPanel(i);
-  await i.deferReply({ flags: EPHEMERAL });
-  const lang = getLang(i.guildId);
-  const v = db.getGuild(i.guildId).verify;
-  const old = { channelId: v.channelId, messageId: v.messageId };
-
-  v.channelId = channelId;
-  v.verifiedRole = verifiedId;
-  v.unverifiedRole = unverifiedId === '0' ? null : unverifiedId;
-  v.panel = panel;
-  if (old.channelId !== channelId) v.messageId = null;
-  db.save();
-
-  const sent = await publishPanel(i.guild);
-  if (old.channelId && old.channelId !== channelId) await deleteOldPanel(i.guild, old.channelId, old.messageId);
-  return i.editReply({ content: tr(lang, 'verify.setupDone', { channel: `<#${channelId}>`, url: sent.url }) });
-}
-
-async function onEditSubmit(i) {
-  requireManage(i);
-  const panel = readPanel(i);
-  await i.deferReply({ flags: EPHEMERAL });
-  const g = db.getGuild(i.guildId);
-  g.verify.panel = panel;
-  db.save();
-  const sent = await publishPanel(i.guild);
-  return i.editReply({ content: tr(g.language, 'verify.editDone', { url: sent.url }) });
-}
-
-// عند خروج العضو نفك الربط ليقدر يوثق من جديد | on leave, free the link so the account can be re-verified
 function onMemberRemove(member) {
   const links = db.getLinks(member.guild.id);
   if (links[member.id]) { delete links[member.id]; db.save(); }
