@@ -20,6 +20,7 @@ const modules = [
   require('./src/commands/autorole'),
   require('./src/commands/settings'),
   require('./src/commands/blacklist'),
+  require('./src/commands/message'),
   welcome,
   autoreply,
   tickets,
