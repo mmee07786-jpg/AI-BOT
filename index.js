@@ -19,6 +19,7 @@ const modules = [
   require('./src/commands/moderation'),
   require('./src/commands/autorole'),
   require('./src/commands/settings'),
+  require('./src/commands/blacklist'),
   welcome,
   autoreply,
   tickets,
@@ -32,13 +33,14 @@ for (const m of modules) {
   for (const p of [].concat(m.componentPrefix ?? [])) componentHandlers.set(p, m.handleComponent);
 }
 
-// GuildMembers و MessageContent صلاحيات مميزة لازم تتفعل من بوابة المطورين
+// GuildMembers و MessageContent و GuildPresences صلاحيات مميزة لازم تتفعل من بوابة المطورين
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMembers,
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.MessageContent,
+    GatewayIntentBits.GuildPresences, // حالة العضو بالبلاك ليست
   ],
   partials: [Partials.GuildMember], // حتى توصل المغادرة لعضو مو محفوظ بالذاكرة
 });
